@@ -57,7 +57,7 @@ pip install -r requirements-dev.txt
 pytest -q
 ```
 
-The suite (29 tests) covers the crunch rule (thresholds, day-7 boundary, merging), the planner (full days, per-day cap, validation, diff), PDF intake (non-PDF, size, scanned), Week-N date resolution, ICS format, ownership checks, and one end-to-end API run from reserved hours to export.
+The suite (33 tests) covers the crunch rule (thresholds, day-7 boundary, merging), the planner (round-up prep days, full days, a per-day cap that holds on retry, incomplete plans, validation, diff), PDF intake (non-PDF, size, scanned), Week-N date resolution, ICS format, ownership checks, and one end-to-end API run from reserved hours to export.
 
 ## Configuration
 

@@ -55,7 +55,11 @@ def test_full_flow(client, user, samples):
 
     # R8/R9 plan
     plan = client.post("/api/v1/plans").json()
-    assert plan["version"] == 1 and plan["is_valid"], plan["validation_errors"]
+    assert plan["version"] == 1
+    # "Today" is Thu Oct 1 (a full co-op day) and Assignment 1 is due Fri Oct 2, so it cannot
+    # be prepared for: the plan must be reported as incomplete, not "All checks passed" (R9).
+    assert not plan["is_valid"]
+    assert plan["validation_errors"] == ["No free day is left before Assignment 1 (COMP 6481), due Fri Oct 02."]
     assert plan["full_weekdays"] == [0, 1, 3]
     assert plan["blocks"]
 

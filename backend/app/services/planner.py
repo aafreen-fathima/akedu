@@ -4,12 +4,15 @@
 2. Placement: earliest deadline first (heavier first on ties); prep days go on the
    latest free days before the due date, at most `max_per_day` blocks per day.
 3. Validation (R9): each assessment has a block ending before its due date; no
-   block covers a full day; every block lies between today and term end.
+   block covers a full day; every block lies between today and term end. A failed
+   plan is retried once with the same cap, covering every assessment first. A plan
+   with an assessment that has no free day before its due date is not valid.
 4. Diff (R10): blocks matched by assessment across two plan versions.
 """
 from __future__ import annotations
 
 from collections import defaultdict
+import math
 from dataclasses import dataclass
 from datetime import date, time, timedelta
 
@@ -58,7 +61,8 @@ def full_weekdays(slots: list[Slot], full_day_hours: float) -> set[int]:
 
 
 def prep_days(task: Task) -> int:
-    n = max(1, min(7, round((task.weight or 0) / 5)))
+    # weight / 5, rounded UP (planning baseline): 12% -> 3 days, not 2
+    n = max(1, min(7, math.ceil((task.weight or 0) / 5)))
     return max(n, 3) if task.type in EXAM_TYPES else n
 
 
@@ -67,19 +71,34 @@ def label_for(task: Task) -> str:
     return f"{verb} {task.title} ({task.course_code})"
 
 
-def _place(tasks: list[Task], full: set[int], today: date, term_end: date, cap: int) -> list[Block]:
+def _place(tasks: list[Task], full: set[int], today: date, term_end: date, cap: int,
+           cover_first: bool = False) -> list[Block]:
+    """Place prep days on the latest free days before each due date, at most `cap` per day.
+
+    First pass (cover_first=False): each task, earliest deadline first, takes all of its
+    prep days in one go. Retry (cover_first=True): every task first takes ONE day, so no
+    assessment is left without preparation, then the remaining prep days are filled.
+    The per-day cap is never raised (R9)."""
     load: dict[date, int] = defaultdict(int)
-    blocks: list[Block] = []
-    for t in sorted(tasks, key=lambda t: (t.due, -(t.weight or 0), t.id)):
-        need, chosen = prep_days(t), []
+    chosen: dict[int, list[date]] = defaultdict(list)
+    order = sorted(tasks, key=lambda t: (t.due, -(t.weight or 0), t.id))
+
+    def take(t: Task, limit: int) -> None:
         d = min(t.due - timedelta(days=1), term_end)
-        while d >= today and len(chosen) < need:
-            if d.weekday() not in full and load[d] < cap:
-                chosen.append(d)
+        while d >= today and len(chosen[t.id]) < limit:
+            if d.weekday() not in full and load[d] < cap and d not in chosen[t.id]:
+                chosen[t.id].append(d)
+                load[d] += 1
             d -= timedelta(days=1)
-        for day in chosen:
-            load[day] += 1
-        blocks.extend(_runs(t, sorted(chosen)))
+
+    if cover_first:
+        for t in order:
+            take(t, 1)
+    for t in order:
+        take(t, prep_days(t))
+    blocks: list[Block] = []
+    for t in order:
+        blocks.extend(_runs(t, sorted(chosen[t.id])))
     return blocks
 
 
@@ -130,13 +149,15 @@ def generate(tasks: list[Task], slots: list[Slot], today: date, term_end: date,
     full = full_weekdays(slots, full_day_hours)
     blocks = _place(tasks, full, today, term_end, max_per_day)
     errors = validate(blocks, tasks, full, today, term_end)
-    if errors:  # regenerate once with the per-day cap raised by 1
-        blocks = _place(tasks, full, today, term_end, max_per_day + 1)
+    if errors:  # retry once: cover every task first, same per-day cap (R9)
+        blocks = _place(tasks, full, today, term_end, max_per_day, cover_first=True)
         errors = validate(blocks, tasks, full, today, term_end)
     warnings = [f"No free day is left before {t.title} ({t.course_code}), due {t.due:%a %b %d}."
                 for t in tasks if not _has_free_day(t, full, today)]
     blocks.sort(key=lambda b: (b.start, b.assessment_id))
-    return PlanResult(blocks=blocks, is_valid=not errors, errors=errors, warnings=warnings)
+    # An assessment with no preparation at all is a failure the student must see,
+    # so the plan is not reported as valid ("All checks passed") when warnings exist.
+    return PlanResult(blocks=blocks, is_valid=not errors and not warnings, errors=errors, warnings=warnings)
 
 
 def diff(old: list[Block], new: list[Block]) -> dict[str, list[dict]]:
