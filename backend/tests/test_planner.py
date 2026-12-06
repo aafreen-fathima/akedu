@@ -80,3 +80,53 @@ def test_diff_added_and_removed():
     d = diff(old, new)
     assert [x["assessment_id"] for x in d["removed"]] == [1]
     assert [x["assessment_id"] for x in d["added"]] == [2]
+
+
+# --- Regression tests for the planning-baseline rules (planner spec fix) ---
+
+def test_prep_days_round_up():
+    # weight / 5 is rounded UP: 12% -> 3 days (round() gave 2), 7% -> 2 days
+    assert prep_days(Task(9, "X", "A", "assignment", TODAY, 12)) == 3
+    assert prep_days(Task(9, "X", "A", "assignment", TODAY, 7)) == 2
+    assert prep_days(Task(9, "X", "A", "assignment", TODAY, 32)) == 7
+
+
+def _load(blocks):
+    load = {}
+    for b in blocks:
+        d = b.start
+        while d <= b.end:
+            load[d] = load.get(d, 0) + 1
+            d = date.fromordinal(d.toordinal() + 1)
+    return load
+
+
+def test_retry_keeps_cap_and_covers_every_task():
+    # Mon-Fri full, three assignments due Mon Oct 19: only Sat 17 and Sun 18 are free.
+    # The first pass starves the third task; the retry must cover it WITHOUT a third block per day.
+    weekdays = [Slot(d, time(9), time(17)) for d in range(5)]
+    tasks = [Task(i, f"C{i}", f"A{i}", "assignment", date(2026, 10, 19), 10) for i in (1, 2, 3)]
+    result = generate(tasks, weekdays, date(2026, 10, 14), TERM_END)
+    assert result.is_valid, result.errors
+    assert max(_load(result.blocks).values()) <= 2
+    for t in tasks:
+        assert any(b.assessment_id == t.id and b.end < t.due for b in result.blocks)
+
+
+def test_cap_holds_when_task_cannot_fit():
+    # Only Sat Oct 17 is free and the cap is 1: two tasks cannot both fit; the cap must not be raised.
+    full = [Slot(d, time(9), time(17)) for d in (0, 1, 2, 3, 4, 6)]
+    tasks = [Task(i, f"C{i}", f"A{i}", "assignment", date(2026, 10, 19), 10) for i in (1, 2)]
+    result = generate(tasks, full, date(2026, 10, 14), TERM_END, max_per_day=1)
+    assert not result.is_valid and result.errors
+    assert max(_load(result.blocks).values()) <= 1
+
+
+def test_unschedulable_assessment_is_not_reported_as_valid():
+    # Every day full, assignment due in two days: no preparation is possible.
+    every_day = [Slot(d, time(9), time(17)) for d in range(7)]
+    task = Task(1, "C1", "Assignment 1", "assignment", date(2026, 10, 6), 10)
+    result = generate([task], every_day, date(2026, 10, 4), TERM_END)
+    assert result.blocks == []
+    assert not result.is_valid          # no "All checks passed" badge
+    assert result.warnings and "Assignment 1" in result.warnings[0]

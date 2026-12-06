@@ -38,9 +38,9 @@ User, Term, Course, UploadedDocument, ExtractionJob, Assessment, ReservedHours, 
 
 **Planner.**
 - A weekday is full when its reserved hours reach 8 h.
-- Prep days = weight ÷ 5, clamped to between 1 and 7, with at least 3 for midterms and finals.
+- Prep days = weight ÷ 5, rounded up, clamped to between 1 and 7, with at least 3 for midterms and finals.
 - Assessments are placed earliest deadline first, on the latest free days before the due date, with at most 2 blocks per day.
-- Validation (R9): every assessment has a block before its due date, and no block lands on a full day. A plan that fails is regenerated once with the cap raised by 1. If no free day exists at all before a deadline, the plan reports it as a warning.
+- Validation (R9): every assessment has a block before its due date, and no block lands on a full day. A plan that fails is regenerated once with the same per-day cap: every assessment first gets one day, then the remaining prep days are filled. If no free day exists at all before a deadline, the plan reports a warning and is marked incomplete, not valid.
 - Diff (R10): blocks are matched by assessment across the latest two plan versions.
 
 See `adr/` for the decisions and their trade-offs.
